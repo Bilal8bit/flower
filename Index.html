@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Flower Field</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0f172a;
+        }
+        canvas {
+            display: block;
+        }
+        .instructions {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.4);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            font-size: 14px;
+            pointer-events: none;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="instructions">Move cursor through the field</div>
+    <canvas id="world"></canvas>
+
+    <script>
+        const canvas = document.getElementById('world');
+        const ctx = canvas.getContext('2d');
+
+        let width, height;
+        let mouse = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+        let targetMouse = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+
+        // Configuration
+        const config = {
+            particleCount: 150,
+            flowerCount: 40,
+            colors: ['#f472b6', '#c084fc', '#60a5fa', '#fbbf24', '#fb7185']
+        };
+
+        // Resize Handler
+        function resize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width;
+            canvas.height = height;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Mouse Handler
+        window.addEventListener('mousemove', (e) => {
+            targetMouse.x = e.clientX;
+            targetMouse.y = e.clientY;
+        });
+
+        window.addEventListener('touchmove', (e) => {
+            targetMouse.x = e.touches[0].clientX;
+            targetMouse.y = e.touches[0].clientY;
+        });
+
+        // --- Particle System ---
+        class Particle {
+            constructor() {
+                this.init();
+            }
+
+            init() {
+                this.x = Math.random() * width;
+                this.y = Math.random() * height;
+                this.vx = (Math.random() - 0.5) * 0.3;
+                this.vy = (Math.random() - 0.5) * 0.3 - 0.2; // Slight upward drift
+                this.size = Math.random() * 2 + 0.5;
+                this.alpha = Math.random() * 0.5 + 0.1;
+                this.flashSpeed = Math.random() * 0.02 + 0.005;
+                this.flashOffset = Math.random() * Math.PI * 2;
+            }
+
+            update(time) {
+                this.x += this.vx;
+                this.y += this.vy;
+
+                if (this.x < 0) this.x = width;
+                if (this.x > width) this.x = 0;
+                if (this.y < 0) this.y = height;
+                if (this.y > height) this.y = 0;
+
+                this.currentAlpha = this.alpha + Math.sin(time * this.flashSpeed + this.flashOffset) * 0.1;
+            }
+
+            draw(ctx) {
+                ctx.fillStyle = `rgba(255, 255, 255, ${Math.max(0, this.currentAlpha)})`;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        const particles = Array.from({ length: config.particleCount }, () => new Particle());
+
+        // --- Individual Flower ---
+        class Flower {
+            constructor(x, y, scale, color, layer) {
+                this.x = x;
+                this.y = y;
+                this.scale = scale;
+                this.color = color;
+                this.layer = layer; // 0 = back, 1 = front
+                
+                this.stemHeight = (120 + Math.random() * 60) * scale;
+                this.headX = x;
+                this.headY = y - this.stemHeight;
+                this.targetHeadX = x;
+                this.targetHeadY = y - this.stemHeight;
+                
+                this.petalCount = 8 + Math.floor(Math.random() * 8);
+                this.petalLength = (40 + Math.random() * 30) * scale;
+                this.swayOffset = Math.random() * Math.PI * 2;
+                this.swaySpeed = 0.001 + Math.random() * 0.001;
+                this.reactionDelay = 0.02 + Math.random() * 0.03; // Different reaction speeds
+                
+                // Color variations
+                this.centerColor = '#fbbf24';
+                this.stemColor = `hsl(${100 + Math.random() * 40}, 60%, ${30 + Math.random() * 20}%)`;
+            }
+
+            update(time, mouseX, mouseY) {
+                // Natural sway
+                const naturalSway = Math.sin(time * this.swaySpeed + this.swayOffset) * 10 * this.scale;
+                
+                // Mouse interaction - calculate distance for localized reaction
+                const dx = mouseX - this.x;
+                const dy = mouseY - (this.y - this.stemHeight);
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                const maxDist = 300;
+                
+                let mouseAngle = 0;
+                let mouseInfluence = 0;
+                
+                if (dist < maxDist) {
+                    mouseInfluence = (1 - dist / maxDist) * 0.8;
+                    mouseAngle = Math.atan2(dy, dx);
+                    let deg = mouseAngle * (180 / Math.PI);
+                    deg = Math.max(-70, Math.min(70, deg));
+                    mouseAngle = deg * (Math.PI / 180);
+                }
+
+                // Target position based on mouse
+                const targetX = this.x + Math.sin(mouseAngle) * (this.stemHeight * 0.3) * mouseInfluence + naturalSway;
+                const targetY = (this.y - this.stemHeight) + Math.abs(Math.sin(mouseAngle)) * 30 * mouseInfluence;
+
+                // Smooth interpolation with individual delay
+                this.headX += (targetX - this.headX) * this.reactionDelay;
+                this.headY += (targetY - this.headY) * this.reactionDelay;
+                
+                // Breathing animation
+                this.breath = Math.sin(time * 0.002 + this.swayOffset) * 3 * this.scale;
+            }
+
+            draw(ctx) {
+                this.drawStem(ctx);
+                this.drawHead(ctx);
+            }
+
+            drawStem(ctx) {
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y);
+                
+                const cpX = (this.x + this.headX) / 2;
+                const cpY = (this.y + this.headY) / 2;
+                
+                ctx.quadraticCurveTo(cpX, cpY, this.headX, this.headY + 20 * this.scale);
+                
+                ctx.strokeStyle = this.stemColor;
+                ctx.lineWidth = 6 * this.scale;
+                ctx.lineCap = 'round';
+                ctx.stroke();
+
+                // Leaves
+                if (this.scale > 0.6) {
+                    this.drawLeaf(ctx, cpX - 20 * this.scale, cpY + 20 * this.scale, -1);
+                    this.drawLeaf(ctx, cpX + 20 * this.scale, cpY + 40 * this.scale, 1);
+                }
+            }
+
+            drawLeaf(ctx, x, y, side) {
+                ctx.save();
+                ctx.translate(x, y);
+                ctx.rotate(side * 0.6 + (this.headX - this.x) * 0.003);
+                ctx.scale(this.scale, this.scale);
+                ctx.beginPath();
+                ctx.ellipse(0, 0, 18, 7, 0, 0, Math.PI * 2);
+                ctx.fillStyle = this.stemColor;
+                ctx.fill();
+                ctx.restore();
+            }
+
+            drawHead(ctx) {
+                ctx.save();
+                ctx.translate(this.headX, this.headY);
+                
+                const rotation = (this.headX - this.x) * 0.008;
+                ctx.rotate(rotation);
+                ctx.scale(this.scale, this.scale);
+
+                // Draw Petals
+                for (let i = 0; i < this.petalCount; i++) {
+                    const angle = (Math.PI * 2 / this.petalCount) * i;
+                    const petalW = 12 + this.breath;
+                    const petalH = this.petalLength + this.breath;
+
+                    ctx.save();
+                    ctx.rotate(angle);
+                    
+                    const grad = ctx.createRadialGradient(0, 0, 5, 0, petalH, 40);
+                    grad.addColorStop(0, this.color);
+                    grad.addColorStop(0.7, this.adjustColor(this.color, -30));
+                    grad.addColorStop(1, this.adjustColor(this.color, -60));
+
+                    ctx.fillStyle = grad;
+                    ctx.beginPath();
+                    ctx.moveTo(0, 0);
+                    ctx.bezierCurveTo(petalW, petalH/2, petalW, petalH, 0, petalH);
+                    ctx.bezierCurveTo(-petalW, petalH, -petalW, petalH/2, 0, 0);
+                    ctx.fill();
+                    
+                    ctx.restore();
+                }
+
+                // Center
+                ctx.beginPath();
+                ctx.arc(0, 0, 12 + (this.breath * 0.3), 0, Math.PI * 2);
+                ctx.fillStyle = this.centerColor;
+                ctx.fill();
+                
+                // Pollen dots
+                ctx.fillStyle = '#d97706';
+                for(let j=0; j<5; j++) {
+                    ctx.beginPath();
+                    ctx.arc(Math.cos(j * 1.5) * 5, Math.sin(j * 1.5) * 5, 2, 0, Math.PI*2);
+                    ctx.fill();
+                }
+
+                ctx.restore();
+            }
+
+            // Helper to darken colors
+            adjustColor(hex, amount) {
+                const num = parseInt(hex.replace('#', ''), 16);
+                const r = Math.max(0, Math.min(255, (num >> 16) + amount));
+                const g = Math.max(0, Math.min(255, ((num >> 8) & 0x00FF) + amount));
+                const b = Math.max(0, Math.min(255, (num & 0x0000FF) + amount));
+                return `rgb(${r},${g},${b})`;
+            }
+        }
+
+        // --- Create Flower Field ---
+        const flowers = [];
+        
+        function generateField() {
+            flowers.length = 0;
+            
+            // Back layer (smaller, darker, more numerous)
+            for (let i = 0; i < config.flowerCount * 0.6; i++) {
+                const x = Math.random() * width;
+                const y = height - Math.random() * 150 + 50;
+                const scale = 0.4 + Math.random() * 0.3;
+                const color = config.colors[Math.floor(Math.random() * config.colors.length)];
+                flowers.push(new Flower(x, y, scale, color, 0));
+            }
+            
+            // Front layer (larger, vibrant)
+            for (let i = 0; i < config.flowerCount * 0.4; i++) {
+                const x = Math.random() * width;
+                const y = height - Math.random() * 100 + 20;
+                const scale = 0.7 + Math.random() * 0.4;
+                const color = config.colors[Math.floor(Math.random() * config.colors.length)];
+                flowers.push(new Flower(x, y, scale, color, 1));
+            }
+            
+            // Sort by Y position for proper depth
+            flowers.sort((a, b) => a.y - b.y);
+        }
+
+        generateField();
+        
+        // Regenerate on resize
+        window.addEventListener('resize', () => {
+            resize();
+            generateField();
+        });
+
+        // --- Main Animation Loop ---
+        function animate(time) {
+            // Smooth mouse
+            mouse.x += (targetMouse.x - mouse.x) * 0.08;
+            mouse.y += (targetMouse.y - mouse.y) * 0.08;
+
+            // Clear
+            ctx.clearRect(0, 0, width, height);
+
+            // Background Gradient
+            const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+            bgGrad.addColorStop(0, '#0f172a');
+            bgGrad.addColorStop(0.5, '#1e293b');
+            bgGrad.addColorStop(1, '#064e3b'); // Greenish at bottom
+            ctx.fillStyle = bgGrad;
+            ctx.fillRect(0, 0, width, height);
+
+            // Ground
+            const groundGrad = ctx.createLinearGradient(0, height - 100, 0, height);
+            groundGrad.addColorStop(0, 'rgba(6, 78, 59, 0)');
+            groundGrad.addColorStop(1, 'rgba(6, 78, 59, 0.8)');
+            ctx.fillStyle = groundGrad;
+            ctx.fillRect(0, height - 150, width, 150);
+
+            // Particles
+            particles.forEach(p => {
+                p.update(time);
+                p.draw(ctx);
+            });
+
+            // Flowers
+            flowers.forEach(flower => {
+                flower.update(time, mouse.x, mouse.y);
+                flower.draw(ctx);
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        animate(0);
+
+    </script>
+</body>
+</html>
